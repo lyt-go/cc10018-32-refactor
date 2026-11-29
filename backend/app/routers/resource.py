@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
+from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult, UpdatePayload
 from app.services import service_for
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
@@ -91,8 +91,22 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
 
 
+@router.patch("/{module}/{entry_id}", response_model=ActionResult)
+@router.put("/{module}/{entry_id}", response_model=ActionResult)
+def update_entry(module: str, entry_id: int, payload: UpdatePayload) -> ActionResult:
+    """更正已有记录的业务字段（如迟到的营养盐读数更正），不改变状态。"""
+    service = require_service(module)
+    entry, missing = service.update_entry(entry_id, payload.values)
+    if entry is None:
+        return ActionResult(ok=False, message=f"{service.ENTITY} {entry_id} 不存在或已归档")
+    return ActionResult(ok=True, message=f"{service.ENTITY}已更正", entry=entry)
+
+
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    context = payload.model_dump(exclude_none=True)
+    context.pop("action", None)
+    context.pop("remark", None)
+    entry, message = service.run_action(entry_id, payload.action.strip(), context or None)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

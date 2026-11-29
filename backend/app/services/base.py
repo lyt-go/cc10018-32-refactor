@@ -59,7 +59,23 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def update_entry(self, entry_id: int, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+        """更正已有记录；只允许改业务字段，不改状态和标记。
+
+        分析链与健康度共享的轮次快照不会随之改变，迟到的更正由复查流程
+        通过比对实时读数发现。
+        """
+        entry = store.find(self.MODULE, entry_id)
+        if entry is None:
+            return None, []
+        for field, value in values.items():
+            if field in self.LIST_FIELDS:
+                entry[field] = value
+        return entry, []
+
+    def run_action(
+        self, entry_id: int, action: str, payload: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"

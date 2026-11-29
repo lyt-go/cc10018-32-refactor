@@ -75,3 +75,25 @@ npm run dev
 - 每个模块仍保留独立`backend/app/services/<模块>.py`，用于承载各模块业务逻辑。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 营养盐共享口径与赤潮复查
+
+- `backend/app/services/nutrient_rules.py` 是营养盐超标判断的唯一口径：
+  硝酸盐 `0.5`、磷酸盐 `0.03`，只有**严格大于**才判超标（`0.030` 不超标、
+  `0.031` 超标）。跨模块分析链（报告问题）与站点健康度（健康扣分）都从这里取，
+  扣分仍是每个超标字段 25 分，响应形状不变。
+- `backend/app/services/nutrient_evidence.py` 把某一轮营养盐读数冻结成证据快照。
+  `analysis-chain` 与 `station-health` 接受 `round_id`（也接受 `round` /
+  `analysis_round` / `evidence_round`）：第二路与重试共用同一轮读数，响应里的
+  `round_reused` 表明是否沿用了本轮结果，`round_mismatch` 表明请求的轮次不属于
+  该站点。迟到的更正不会改动已冻结的轮次，不会拼接两个周期的阈值来源。
+- 分析链的赤潮节点仍带 `nutrient_evidence`，赤潮分析结果
+  （`red_tide_analysis`）汇总本轮营养盐证据；赤潮事件关联与活跃状态规则不变。
+- 赤潮工作台新增「发起复查」：`POST /api/red_tide_alert/{id}/reviews` 依据本轮
+  营养盐证据发起复查，`GET /api/red_tide_alert/{id}/reviews` 查看原复查件，
+  `POST /api/red_tide_alert/reviews/{review_id}/resume` 续办。复查只会采用本轮
+  读数与共享阈值；发现迟到更正时返回“须重新核验”，不生成现场复采。`request_id`
+  幂等，值班员断线后接班者重试会拿到同一笔复查与当前负责班组。
+- 营养盐记录支持更正：`PATCH /api/nutrient_monitor/{id}`（同日 `PUT`）。
+- 任意消费者都可复算本轮证据：`GET /api/pipeline/nutrient-evidence/{round_id}`
+  （或按 `station` / `area` 取最近一轮），返回读数、共享阈值与复算判断。

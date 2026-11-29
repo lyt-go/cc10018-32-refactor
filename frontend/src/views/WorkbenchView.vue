@@ -86,6 +86,30 @@
       </form>
     </div>
 
+    <div v-if="isRedTide && reviewList.length" class="review-section" data-testid="red-tide-reviews">
+      <h3>赤潮复查</h3>
+      <div v-for="review in reviewList" :key="review.review_id" class="review-card" :data-testid="`review-card-${review.alert_id}`">
+        <div class="review-head">
+          <strong>{{ review.review_id }}</strong>
+          <span>赤潮记录 #{{ review.alert_id }} · {{ review.area }}</span>
+          <span class="review-status">{{ review.status }}</span>
+        </div>
+        <p class="review-message">{{ review.message }}</p>
+        <p v-if="review.current_team" class="review-team" data-testid="review-current-team">
+          当前负责班组：{{ review.current_team }}
+        </p>
+        <button
+          v-if="review.can_resume"
+          class="link"
+          type="button"
+          :data-testid="`resume-${review.alert_id}`"
+          @click="resumeReview(review)"
+        >
+          续办
+        </button>
+      </div>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -103,10 +127,17 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import {
+  initiateRedTideReview,
+  listRedTideReviews,
+  resumeRedTideReview,
+} from '@/api/pipeline-service'
+import type { RedTideReview } from '@/data/pipeline-types'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
+const isRedTide = meta.key === 'red_tide_alert'
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
@@ -115,6 +146,7 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const reviewList = ref<RedTideReview[]>([])
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -168,6 +200,10 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
+    if (isRedTide && action === '发起复查') {
+      await startReview(row)
+      return
+    }
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()
@@ -176,12 +212,56 @@ async function runAction(action: string, row: EntryRow) {
   }
 }
 
+/** 赤潮工作台：依据本轮营养盐分析证据发起复查。 */
+async function startReview(row: EntryRow) {
+  // 值班员提交后若断线，接班者重试要沿用同一个幂等键，避免重复受理。
+  const storageKey = `red-tide-review-request:${row.id}`
+  let requestKey = sessionStorage.getItem(storageKey)
+  if (!requestKey) {
+    requestKey = `alert-${row.id}-${Date.now()}`
+    sessionStorage.setItem(storageKey, requestKey)
+  }
+  const response = await initiateRedTideReview(Number(row.id), {
+    requestId: requestKey,
+    reviewer: '赤潮值班员',
+  })
+  if (!response.ok) throw new Error(response.message)
+  await loadReviews()
+}
+
+async function resumeReview(review: RedTideReview) {
+  errorMessage.value = ''
+  try {
+    const response = await resumeRedTideReview(review.review_id)
+    if (!response.ok) throw new Error(response.message)
+    await loadReviews()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '续办失败'
+  }
+}
+
+async function loadReviews() {
+  if (!isRedTide) return
+  await reload()
+}
+
 async function reload() {
   errorMessage.value = ''
   try {
     const payload = await listEntries(meta.key, filters.value)
     rows.value = payload.items
     total.value = payload.total
+    if (isRedTide) {
+      const all: RedTideReview[] = []
+      for (const row of payload.items) {
+        try {
+          all.push(...(await listRedTideReviews(Number(row.id))))
+        } catch {
+          // 单条记录没有复查件时忽略
+        }
+      }
+      reviewList.value = all
+    }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }
@@ -189,3 +269,15 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+.review-section { margin-top: 1.5rem; }
+.review-card {
+  padding: 0.75rem; margin-top: 0.5rem; background: var(--bg-card, #fff);
+  border: 1px solid var(--border, #e0e0e0); border-radius: 6px;
+}
+.review-head { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+.review-status { font-weight: 600; color: var(--color-warning, #e67e22); }
+.review-message { margin: 0.25rem 0; color: var(--text-secondary, #666); font-size: 0.9rem; }
+.review-team { margin: 0.25rem 0; color: #2e7d32; font-size: 0.9rem; }
+</style>

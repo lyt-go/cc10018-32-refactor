@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.routers import ROUTERS
 from app.routers.pipeline import router as pipeline_router
+from app.routers.red_tide_review import router as red_tide_review_router
 from app.store import store
 
 app = FastAPI(title="海洋环境监测数据分析系统", version="1.0.0")
@@ -26,6 +27,10 @@ app.add_middleware(
 # pipeline 路由必须放在 resource 之前单独注册，否则 /api/pipeline/analysis-chain
 # 会被 /api/{module}/{entry_id} 动态路由抢先匹配导致 422。
 app.include_router(pipeline_router)
+
+# 赤潮复查接口同样要早于通用资源路由注册：/api/red_tide_alert/reviews/{id}
+# 不能被 /api/{module}/{entry_id} 抢先匹配（entry_id 非整数会 422）。
+app.include_router(red_tide_review_router)
 
 @app.get("/api/health")
 def health() -> dict[str, object]:

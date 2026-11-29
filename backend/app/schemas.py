@@ -26,6 +26,18 @@ class EntryPayload(BaseModel):
     remark: str | None = None
 
 
+class UpdatePayload(BaseModel):
+    """更正已有记录的业务字段（例如迟到的营养盐读数更正）。"""
+
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 跨模块动作（如赤潮「发起复查」）可携带本轮营养盐证据与幂等键。
+    round_id: str | None = None
+    request_id: str | None = None
+    reviewer: str | None = None
+    team: str | None = None
+    evidence: dict[str, Any] | None = None
